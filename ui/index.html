@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude セッション復元</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- 表示と入力の受け渡しだけ。言葉と決まりは Python（resumer_webgui.py）が決める -->
+<div id="auto" class="auto" hidden>
+  <span id="auto-time" class="auto-time"></span>
+  <span id="auto-text" class="auto-text"></span>
+  <button id="auto-btn" class="band-btn" type="button">自動で復元しない</button>
+</div>
+
+<header class="top">
+  <div id="header" class="header"></div>
+  <div class="status-row">
+    <span id="status" class="status"></span>
+    <button id="start-btn" type="button" hidden>記録を始める</button>
+  </div>
+  <div id="subheader" class="subheader"></div>
+</header>
+
+<main id="mid" class="mid">
+  <div id="list-wrap" class="list-wrap" tabindex="0" aria-label="復元の候補の一覧">
+    <table id="list" class="list">
+      <colgroup>
+        <col class="c-check"><col class="c-title"><col class="c-where"><col class="c-state">
+        <col class="c-time"><col class="c-prompt"><col class="c-cwd">
+      </colgroup>
+      <thead>
+        <tr><th></th><th>名前</th><th>開く場所</th><th>状態</th><th>最後の会話</th><th>最後の依頼</th><th>フォルダ</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div id="splitter" class="splitter" role="separator" aria-orientation="horizontal" title="ドラッグで一覧の高さを変える"></div>
+  <div id="empty" class="empty" hidden></div>
+  <section id="detail-box" class="detail-box">
+    <h2 id="detail-title" class="detail-title">選択中の行</h2>
+    <div id="detail" class="detail"></div>
+  </section>
+</main>
+
+<div id="result" class="result" hidden></div>
+
+<footer class="buttons">
+  <div class="left">
+    <button id="all-btn" type="button" title="前回分をすべてチェック">前回分をすべてチェック</button>
+    <button id="none-btn" type="button" title="チェックをすべて外す">チェックをすべて外す</button>
+    <button id="reload-btn" type="button" title="再読み込み">再読み込み</button>
+    <button id="single-btn" class="single" type="button"></button>
+  </div>
+  <div class="right">
+    <button id="restore-btn" class="accent" type="button">復元</button>
+    <button id="close-btn" type="button">閉じる</button>
+  </div>
+</footer>
+
+<dialog id="dlg" class="dlg">
+  <div id="dlg-head" class="dlg-head" hidden>エラー</div>
+  <div id="dlg-text" class="dlg-text"></div>
+  <div id="dlg-buttons" class="dlg-buttons"></div>
+</dialog>
+
+<script>
+  // ?mock のときだけ偽の api を読む（pywebview なしで見た目を確かめるため）
+  if (/[?&]mock\b/.test(location.search)) {
+    document.write('<script src="mock_api.js"><\/script>');
+  }
+</script>
+<script src="app.js"></script>
+</body>
+</html>

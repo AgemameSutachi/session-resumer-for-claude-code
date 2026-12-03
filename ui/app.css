@@ -1,0 +1,240 @@
+/* 復元画面の見た目。色は tkinter 版（resumer_gui.py の COLOR_*・AUTO_*）と同じ */
+:root {
+  --ok: #1b7f3b;
+  --ng: #b00020;
+  --sub: #555;
+  --done: #2e7d4f;
+  --note: #9a5b00;
+  --ended: #666;
+  --sep-bg: #eef2f6;
+  --sel-bg: #cce4ff;
+  --auto-bg: #fff1cc;
+  --auto-bg-urgent: #ffd98a;
+  --auto-fg: #7a4a00;
+  --auto-fg-urgent: #c05600;
+  --line: #d6dbe1;
+  --accent: #0b5cad;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: "Yu Gothic UI", "Meiryo UI", sans-serif;
+  font-size: 10pt;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+body.busy, body.busy * { cursor: wait !important; }
+
+[hidden] { display: none !important; }
+
+/* ---- 自動の復元の帯（画面のいちばん上） ---- */
+.auto {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--auto-bg);
+  color: var(--auto-fg);
+  flex: none;
+}
+.auto.urgent { background: var(--auto-bg-urgent); }
+.auto-time { font-size: 22pt; font-weight: bold; min-width: 3.2em; }
+.auto.urgent .auto-time { color: var(--auto-fg-urgent); }
+.auto-text { font-size: 12pt; white-space: pre-wrap; }
+.band-btn { font-size: 12pt; padding: 4px 12px; margin-left: 8px; flex: none; }
+
+/* ---- 上: 見出し・記録の状態・説明 ---- */
+/* 低い窓で場所を取る順: ボタン列（縮まない）→ 一覧と詳細の最小 → 結果の文 → 説明。
+   説明（.top）がいちばん先に縮み、縮んだ分は巻物になる（flex-shrink を大きく） */
+.top { padding: 10px 12px 4px; flex: 0 100 auto; min-height: 0; overflow: auto; }
+.header { font-size: 11pt; font-weight: bold; white-space: pre-wrap; }
+.status-row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.subheader { color: var(--sub); margin-top: 2px; white-space: pre-wrap; }
+
+.ok { color: var(--ok); }
+.ng { color: var(--ng); }
+.sub { color: var(--sub); }
+.note { color: var(--note); }
+.done { color: var(--done); }
+
+/* ---- 中: 一覧と詳細 ---- */
+.mid {
+  flex: 1 1 auto;
+  /* 一覧（見出し＋2行・76px）＋仕切り（7px）＋詳細（題＋2行・64px）は必ず残す */
+  min-height: 148px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+  /* 低い窓では一覧と詳細の側が縮む（下のボタン列に重ならない。tkinter 版と同じく
+     ボタン列と結果の文が先に場所を取る） */
+  overflow: hidden;
+}
+.list-wrap {
+  flex: 3 1 0;
+  min-height: 76px; /* 見出し＋2行 */
+  overflow: auto;
+  border: 1px solid var(--line);
+  outline: none;
+  /* 上キーで送った行が、貼り付いた見出しの裏に隠れないように */
+  scroll-padding-top: 28px;
+}
+/* 一覧と詳細の仕切り（tkinter 版の上下の仕切りの代わり。ドラッグで高さを変える） */
+.splitter {
+  flex: none;
+  height: 7px;
+  cursor: row-resize;
+  margin: 0;
+  background: linear-gradient(var(--line), var(--line)) center / 40px 2px no-repeat;
+  touch-action: none;
+}
+.splitter:hover { background-color: #eef2f6; }
+.list-wrap:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; }
+.list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+/* 幅は割合で決め、「最後の依頼」に残りを回す（最小幅 780 でも約 160px 残る。
+   固定の幅の合計が窓より広いと、依頼の列が 0 幅になったため） */
+.c-check { width: 40px; }
+.c-title { width: 17%; }
+.c-where { width: 12%; }
+.c-state { width: 13%; }
+.c-time { width: 11%; }
+.c-prompt { width: auto; }
+.c-cwd { width: 19%; }
+.list th {
+  position: sticky;
+  top: 0;
+  background: #f4f6f8;
+  font-weight: normal;
+  text-align: left;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.list td {
+  padding: 3px 6px;
+  height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.list td:first-child { text-align: center; cursor: pointer; }
+.list tr.ended td { color: var(--ended); }
+.list tr.done td { color: var(--done); }
+.list tr.bad td { color: var(--ng); }
+.list tr.sep td { background: var(--sep-bg); font-weight: bold; }
+.list tr[data-id="__sep_ended"] td { cursor: pointer; } /* クリックで開閉する */
+.list tr.sep td { overflow: visible; } /* 区切りの行の案内は列の幅で切らない */
+.list tr.selected td { background: var(--sel-bg); }
+.list tr.selected.done td { color: #24663f; } /* 青い背景の上でも読める緑 */
+.list tr.selected.ended td { color: #555; } /* 青い背景の上でも読める灰色 */
+
+.empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12pt;
+  white-space: pre-wrap;
+}
+
+.detail-box {
+  flex: 2 1 0;
+  min-height: 64px; /* 題＋2行 */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  padding: 4px 8px 6px;
+}
+.detail-title { font-size: 10pt; font-weight: normal; margin: 0 0 4px; color: var(--sub); }
+.detail { flex: 1 1 auto; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.detail .key { font-weight: bold; }
+.detail .warn { color: var(--ng); }
+.detail .note { color: var(--note); }
+
+/* ---- 下: 結果の一文とボタン ---- */
+.result {
+  flex: 0 1 auto; /* 説明（.top）の次に縮む */
+  min-height: 0;
+  padding: 6px 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20vh;
+  overflow: auto;
+}
+
+.buttons {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  /* 折り返さない（選ぶ行で「この行だけ…」の文字が変わっても、復元・閉じるが跳ばない） */
+  flex-wrap: nowrap;
+}
+.buttons .left {
+  display: flex; gap: 6px; align-items: center;
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; /* 狭い窓でも右の「復元」の下に潜らない */
+}
+.buttons .right { display: flex; gap: 6px; align-items: center; flex: none; }
+.buttons button { white-space: nowrap; }
+.buttons .right button { flex: none; }
+/* 左のボタンは狭いと縮み、はみ出す分は … で切る（全文は title） */
+.buttons .left button {
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buttons .single { margin-left: 12px; min-width: 4em; max-width: 360px; }
+
+button {
+  font: inherit;
+  padding: 4px 12px;
+  border: 1px solid #adb5bd;
+  border-radius: 3px;
+  background: #f8f9fa;
+  color: var(--fg);
+}
+button:hover:not(:disabled) { background: #e9ecef; }
+button:disabled { color: #6b6b6b; background: #eceef0; border-color: #ccd1d6; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 既定のボタン（Enter で押されるもの）はマウスで開いても分かるよう、枠の色を常に付ける */
+button.accent {
+  font-size: 11pt;
+  font-weight: bold;
+  padding: 6px 16px;
+  border-width: 2px;
+}
+button.accent:not(:disabled) { border-color: var(--accent); } /* 押せないときは灰色の枠のまま */
+
+/* ---- 確認の窓・エラーの窓 ---- */
+.dlg {
+  border: 1px solid #888;
+  border-radius: 4px;
+  padding: 16px;
+  max-width: min(640px, 90vw);
+}
+.dlg::backdrop { background: rgba(0, 0, 0, 0.25); }
+.dlg-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
+.dlg-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dlg-head { font-weight: bold; color: var(--ng); margin-bottom: 8px; font-size: 11pt; }
+.dlg.error { border-color: var(--ng); }

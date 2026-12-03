@@ -1,0 +1,11 @@
+# 動かすのに要る物（版を固定する。直の依存は psutil と pywebview、残りは pywebview が引く物）
+# 版の幅は pyproject.toml の dependencies。ここは確かめた組み合わせそのもの（Python 3.11.9・Windows 11）
+psutil==7.2.2
+pywebview==6.2.1
+bottle==0.13.4
+proxy_tools==0.1.0
+pythonnet==3.2.1
+clr_loader==0.3.1
+cffi==2.1.1
+pycparser==3.12
+typing_extensions==4.16.0
