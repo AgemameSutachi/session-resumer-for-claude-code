@@ -25,8 +25,8 @@ Nothing needs to be done before restarting: a background process records the run
 Requirements: Windows 11, Python 3.11+, `claude` on PATH, Windows Terminal (`wt.exe`, recommended; without it each session opens in its own console window), and Microsoft Edge WebView2 (a simpler tkinter window is used as a fallback).
 
 ```
-git clone <URL of this repository>
-cd <cloned folder>
+git clone https://github.com/AgemameSutachi/session-resumer-for-claude-code.git
+cd session-resumer-for-claude-code
 python -m pip install -r requirements.txt
 python resumer.py install      # register to start at logon, create a desktop shortcut, start now
 python resumer.py gui          # open the restore window
@@ -34,6 +34,7 @@ python resumer.py list         # show candidates and the commands to be run (ope
 python resumer.py uninstall    # undo install
 ```
 
+`python` is the Python you installed the dependencies into (with a venv, use its `Scripts\python.exe`).
 `install` needs no administrator rights. If you move the folder or recreate the venv later, run `install` again.
 `uninstall` removes the logon task and the shortcut; the background process keeps running until you sign out (or end it in Task Manager: the `pythonw.exe` whose command line contains `resumer.py` and `daemon`). Its records and log stay in `%LOCALAPPDATA%\claude-session-resumer\` until you delete that folder.
 
@@ -67,8 +68,8 @@ License: [MIT](LICENSE)
 ## 導入
 
 ```
-git clone <このリポジトリの URL>
-cd <取り出したフォルダ>
+git clone https://github.com/AgemameSutachi/session-resumer-for-claude-code.git
+cd session-resumer-for-claude-code
 python -m pip install -r requirements.txt
 python resumer.py install
 ```
