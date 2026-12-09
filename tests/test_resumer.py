@@ -1433,6 +1433,24 @@ class TestRestoreNotice(unittest.TestCase):
         self.write({}, "再起動しました")
         self.assertEqual(r.after_restore_message(), "")
 
+    def test_non_text_message_is_warned(self):
+        """文字以外の文面は送らず、設定の誤りとしてログに警告を残す。"""
+        self.write({"settings": os.path.join(self.tmp.name, "s.json")}, 123)
+        with self.assertLogs(r.log, "WARNING") as logs:
+            self.assertEqual(r.after_restore_message(), "")
+        self.assertIn("文字ではない", logs.output[0])
+
+    def test_starter_survives_launch_failure(self):
+        """係を起動できなくても例外を外へ出さず、ログに残す（画面を巻き込まない）。"""
+
+        def fail(cmd, **kw):
+            raise OSError("起動できない")
+
+        with mock.patch.object(r.subprocess, "Popen", fail):
+            with self.assertLogs(r.log, "ERROR") as logs:
+                r.start_notifier([11])
+        self.assertIn("起動できませんでした", logs.output[0])
+
     def test_starter_runs_only_right_after_logon(self):
         """ログオン直後の復元だけ係を起こす。文面が無ければ起こさない。"""
         r.start_notifier([11, 12])

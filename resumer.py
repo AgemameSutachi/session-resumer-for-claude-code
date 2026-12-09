@@ -2599,6 +2599,13 @@ def after_restore_message() -> str:
         return ""
     comp = load_config().get("companion")
     value = comp.get("after_restore_message") if isinstance(comp, dict) else None
+    if value is not None and not isinstance(value, str):
+        # 数や配列を書いた設定の誤りは、黙って送らないと気づけないのでログに残す
+        log.warning(
+            "設定 companion.after_restore_message が文字ではないので、復元後の知らせは送りません（%s）",
+            type(value).__name__,
+        )
+        return ""
     return value.strip() if isinstance(value, str) else ""
 
 
@@ -2618,11 +2625,16 @@ def start_notifier(pids: list[int]) -> None:
     ):
         log.info("ログオン直後の復元ではないので、復元後の知らせは送りません: %s", pids)
         return
-    subprocess.Popen(
-        [pythonw_exe(), os.path.abspath(__file__), "notify"] + [str(p) for p in pids],
-        close_fds=True,
-        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
-    )
+    try:
+        subprocess.Popen(
+            [pythonw_exe(), os.path.abspath(__file__), "notify"]
+            + [str(p) for p in pids],
+            close_fds=True,
+            creationflags=subprocess.DETACHED_PROCESS
+            | subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+    except OSError:
+        log.exception("復元後の知らせを送る係を起動できませんでした")
 
 
 def cmd_notify(pids: list[int]) -> int:
