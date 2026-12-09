@@ -1669,6 +1669,8 @@ def launch(
     pending: list[str] = []
     failures: dict[str, str] = {}
     adopt_pids: list[int] = []
+    # 連携アプリ経由で起こしたものの pid（復元後の知らせを送る宛先）
+    web_pids: list[int] = []
     n_hid = 0
     n_web = 0
     n_back = 0
@@ -1680,8 +1682,8 @@ def launch(
         rest = prepared
         routed = [p for p in prepared if web_route_key(p[0], p[2])]
         if routed:
-            web_ok, web_pending, web_skip, web_back, web_msg = launch_via_companion(
-                routed
+            web_ok, web_pending, web_skip, web_back, web_msg, web_pids = (
+                launch_via_companion(routed)
             )
             launched += web_ok
             pending += web_pending
@@ -1892,6 +1894,13 @@ def launch(
                 start_adopter(adopt_pids)
             except Exception:  # 取り込みの失敗で元の例外や結果を隠さない
                 log.exception("台帳への取り込みを始められませんでした")
+        # 復元後の知らせ（設定 companion.after_restore_message）を、連携アプリの台帳に載る
+        # もの（連携アプリ経由・台帳へ取り込み直すもの）へ送る係を起こす
+        if web_pids or adopt_pids:
+            try:
+                start_notifier(web_pids + adopt_pids)
+            except Exception:  # 知らせの失敗で元の例外や結果を隠さない
+                log.exception("復元後の知らせを始められませんでした")
         # 開けなかったもの（開いた・確認中のどちらでもないもの）は「直前に開いた」から
         # 外す。想定外の例外で抜けるときも外す（起こしていないものが2分間開けなく
         # なるため。9回目の評価）
@@ -2387,11 +2396,11 @@ def wait_companion(total: float | None = None) -> bool:
 
 def launch_via_companion(
     group: list[tuple[dict, "TranscriptInfo | None", list[str]]],
-) -> tuple[list[str], list[str], list[str], dict[str, str], str]:
+) -> tuple[list[str], list[str], list[str], dict[str, str], str, list[int]]:
     """連携アプリに resume で起こしてもらう。
 
     戻り値: (起こしたもの, 起動を確認中のもの, すでに動いていたもの,
-    従来の開き方に戻すもの（ID→理由）, 案内)。
+    従来の開き方に戻すもの（ID→理由）, 案内, 起こしたものの pid（応答に載っていた分）)。
     従来へ戻すのは、連携アプリが応答しない・起こす前の検証で断った（404・COMPANION_SAFE_REFUSALS）
     と分かるものだけ。それ以外（時間切れ・502・起こしたあとのエラーの 400/500・想定外の例外）は
     起きているかもしれないので、戻さずに「確認中」にする（二重に起こさないため）。
@@ -2399,7 +2408,7 @@ def launch_via_companion(
     if not wait_companion(companion_wait_sec()):
         why = "連携アプリが応答しなかった"
         log.warning("%s（%s）。従来の開き方で開きます", why, companion_url())
-        return [], [], [], {rec["session_id"]: why for rec, _, _ in group}, ""
+        return [], [], [], {rec["session_id"]: why for rec, _, _ in group}, "", []
 
     def one(item):
         rec, info, _ = item
@@ -2415,12 +2424,15 @@ def launch_via_companion(
             status, resp = None, {"error": str(e)}
         return rec, body, status, resp
 
-    launched, pending, skipped, fallback = [], [], [], {}
+    launched, pending, skipped, fallback, pids = [], [], [], {}, []
     with concurrent.futures.ThreadPoolExecutor(max_workers=COMPANION_PARALLEL) as ex:
         for rec, body, status, resp in ex.map(one, group):
             sid = rec["session_id"]
             if status == 200 and resp.get("ok"):
                 launched.append(sid)
+                pid = _to_int((resp.get("session") or {}).get("pid"))
+                if pid:
+                    pids.append(pid)
                 log.info(
                     "連携アプリ経由で再開しました: %s（pid=%s・%s）",
                     body["project"],
@@ -2457,7 +2469,7 @@ def launch_via_companion(
             f"{len(launched)} 件は連携アプリ経由で、画面を出さずに再開しました"
             "（claude.ai から操作。連携アプリから /clear を送れます）。"
         )
-    return launched, pending, skipped, fallback, msg
+    return launched, pending, skipped, fallback, msg, pids
 
 
 def companion_url() -> str:
@@ -2555,6 +2567,127 @@ def cmd_adopt(pids: list[int]) -> int:
             pid,
             last_error.get(pid, "時間内に登録されませんでした"),
         )
+    return 0
+
+
+# 復元後の知らせ（再起動のあと、起こしたセッションへ人が一斉に送っていた連絡を代わりに送る）。
+# 文面は設定の companion.after_restore_message。空・無いなら送らない。
+# 送るのはログオンからこの秒数のうちの復元だけ（手で選んで開くのも再起動の復元のうちなので送る。
+# 過ぎてから手で1件開いたときに「再起動した」と送らない）
+NOTIFY_LOGON_WINDOW = 60 * 60
+# 宛先が受け取れる（台帳に載り入力待ちになる）まで、この秒数までやり直す
+NOTIFY_WAIT_SEC = 15 * 60
+NOTIFY_POLL_SEC = 15
+# 1件の送信の応答を待つ秒数（連携アプリは本文が会話記録に載るのを確かめてから返す）
+NOTIFY_POST_TIMEOUT = 120
+# まだ受け取れないだけでやり直してよい断り（台帳に無い＝取り込み前・作業中・書きかけ）
+NOTIFY_RETRY_STATUSES = (403, 409)
+# 400 のうち、打つ前に断ったと分かる文（claude が自分の記録をまだ書いていない・取り込み前）。
+# 連携アプリの文と照らすので語は変えない
+NOTIFY_RETRY_400 = ("稼働中のセッションが見つかりません",)
+# つなぐ前の失敗（連携アプリが起きていない・起こし直し中）と分かる文。届いていないのでやり直す。
+# 応答の途中で切れたもの（届いた恐れがある）は含めない
+NOTIFY_RETRY_UNREACHABLE = ("10061", "refused")
+
+
+def after_restore_message() -> str:
+    """復元後の知らせの文面（設定 companion.after_restore_message）。無効なら空文字。
+
+    連携アプリが無効なら送れないので空文字。前後の空白は外す。
+    """
+    if not companion_enabled():
+        return ""
+    comp = load_config().get("companion")
+    value = comp.get("after_restore_message") if isinstance(comp, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def start_notifier(pids: list[int]) -> None:
+    """起こしたセッションへ復元後の知らせを送る係を、切り離して走らせる。
+
+    文面が設定されていない・ログオンから NOTIFY_LOGON_WINDOW を過ぎた復元なら何もしない。
+    宛先が受け取れるようになるまで待つので、画面と一緒に終わらないよう別のプロセスにする。
+    """
+    if not pids or not after_restore_message():
+        return
+    logon = current_logon()
+    if not (
+        logon is not None
+        and logon.time
+        and time.time() - logon.time < NOTIFY_LOGON_WINDOW
+    ):
+        log.info("ログオン直後の復元ではないので、復元後の知らせは送りません: %s", pids)
+        return
+    subprocess.Popen(
+        [pythonw_exe(), os.path.abspath(__file__), "notify"] + [str(p) for p in pids],
+        close_fds=True,
+        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+    )
+
+
+def cmd_notify(pids: list[int]) -> int:
+    """復元後の知らせを、連携アプリの POST /api/sessions/<pid>/send で1件ずつ送る。
+
+    受け取れないうち（台帳に無い 403・作業中や書きかけの 409・記録を書く前の 400
+    「稼働中のセッションが見つかりません」・連携アプリにつながらない）は NOTIFY_POLL_SEC ごとに
+    NOTIFY_WAIT_SEC までやり直す。届いたかもしれない失敗（送信の途中のエラーの 400・500・
+    時間切れ・応答の途中で切れた）は二重に送らないようやり直さない。
+    プロセスが終わった宛先は外す。結果はログに1件ずつ残す。
+    """
+    message = after_restore_message()
+    if not message:
+        log.info("復元後の知らせの文面が設定されていないので送りません: %s", pids)
+        return 0
+    pending = list(dict.fromkeys(pids))
+    last_error: dict[int, str] = {}
+    sent = 0
+    deadline = time.time() + NOTIFY_WAIT_SEC
+    while pending and time.time() < deadline:
+        for pid in list(pending):
+            if not psutil.pid_exists(pid):
+                log.warning(
+                    "復元後の知らせ: 宛先が終わっていたので送りません: pid=%s", pid
+                )
+                pending.remove(pid)
+                continue
+            status, resp = _companion_call(
+                "POST",
+                f"/api/sessions/{pid}/send",
+                {"text": message, "wait_idle_sec": 0},
+                NOTIFY_POST_TIMEOUT,
+            )
+            error = str(resp.get("error") or "")
+            if status == 200 and resp.get("ok"):
+                log.info("復元後の知らせを送りました: pid=%s", pid)
+                pending.remove(pid)
+                sent += 1
+            elif (
+                status in NOTIFY_RETRY_STATUSES
+                or (status == 400 and any(w in error for w in NOTIFY_RETRY_400))
+                or (
+                    status is None
+                    and any(w in error.lower() for w in NOTIFY_RETRY_UNREACHABLE)
+                )
+            ):
+                last_error[pid] = f"{status}: {error}"
+            else:
+                log.warning(
+                    "復元後の知らせを送れなかったか確かめられません（二重に送らないよう"
+                    "やり直しません）: pid=%s（%s: %s）",
+                    pid,
+                    status,
+                    error,
+                )
+                pending.remove(pid)
+        if pending:
+            time.sleep(NOTIFY_POLL_SEC)
+    for pid in pending:
+        log.warning(
+            "復元後の知らせを時間内に送れませんでした: pid=%s（%s）",
+            pid,
+            last_error.get(pid, "不明"),
+        )
+    log.info("復元後の知らせの結果: 宛先 %d 件 → 送った %d 件", len(set(pids)), sent)
     return 0
 
 
@@ -3613,9 +3746,15 @@ def main(argv: list[str] | None = None) -> int:
         "adopt", help="（内部用）起こした claude を連携アプリの台帳へ取り込む"
     )
     ad.add_argument("pids", nargs="+", type=int)
+    nt = sub.add_parser(
+        "notify", help="（内部用）起こしたセッションへ復元後の知らせを送る"
+    )
+    nt.add_argument("pids", nargs="+", type=int)
     a = p.parse_args(argv)
     if a.cmd == "adopt":
         return cmd_adopt(a.pids)
+    if a.cmd == "notify":
+        return cmd_notify(a.pids)
     if a.cmd == "daemon":
         return run_daemon()
     if a.cmd == "list":

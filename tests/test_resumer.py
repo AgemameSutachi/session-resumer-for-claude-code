@@ -1375,6 +1375,105 @@ def write_companion_config(folder: str, companion) -> str:
     return path
 
 
+class TestRestoreNotice(unittest.TestCase):
+    """復元後の知らせ（companion.after_restore_message）を起こしたセッションへ送る。
+
+    本物の設定・連携アプリには触れない（一時の config.json・_companion_call の差し替え）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.write(
+            {"settings": os.path.join(self.tmp.name, "s.json")}, "再起動しました"
+        )
+        for name, value in (
+            ("NOTIFY_POLL_SEC", 0),
+            ("NOTIFY_WAIT_SEC", 5),
+            ("current_logon", lambda: r.LogonInfo("t", time.time() - 60)),
+        ):
+            patch = mock.patch.object(r, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        alive = mock.patch.object(r.psutil, "pid_exists", lambda pid: pid != 999)
+        alive.start()
+        self.addCleanup(alive.stop)
+        self.popen = []
+        pop = mock.patch.object(
+            r.subprocess, "Popen", lambda cmd, **kw: self.popen.append(cmd)
+        )
+        pop.start()
+        self.addCleanup(pop.stop)
+        self.calls = []
+        self.replies = {}  # pid -> 応答の列（尽きたら成功）
+
+        def fake_call(method, path, body, timeout):
+            pid = int(path.split("/")[3])
+            self.calls.append((pid, body))
+            queue = self.replies.get(pid) or []
+            return queue.pop(0) if queue else (200, {"ok": True})
+
+        call = mock.patch.object(r, "_companion_call", fake_call)
+        call.start()
+        self.addCleanup(call.stop)
+
+    def write(self, companion, message=None):
+        if message is not None:
+            companion = dict(companion, after_restore_message=message)
+        cfg = write_companion_config(self.tmp.name, companion)
+        env = mock.patch.dict(os.environ, {"CLAUDE_RESUMER_CONFIG": cfg})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_message_needs_companion_and_text(self):
+        """文面は連携アプリが有効で、空白だけでないときだけ使う。"""
+        self.assertEqual(r.after_restore_message(), "再起動しました")
+        self.write({"settings": os.path.join(self.tmp.name, "s.json")}, "  ")
+        self.assertEqual(r.after_restore_message(), "")
+        self.write({}, "再起動しました")
+        self.assertEqual(r.after_restore_message(), "")
+
+    def test_starter_runs_only_right_after_logon(self):
+        """ログオン直後の復元だけ係を起こす。文面が無ければ起こさない。"""
+        r.start_notifier([11, 12])
+        self.assertEqual(len(self.popen), 1)
+        self.assertEqual(self.popen[0][-3:], ["notify", "11", "12"])
+        with mock.patch.object(
+            r, "current_logon", lambda: r.LogonInfo("t", time.time() - 2 * 3600)
+        ):
+            r.start_notifier([11])
+        self.assertEqual(len(self.popen), 1)
+        self.write({"settings": os.path.join(self.tmp.name, "s.json")})
+        r.start_notifier([11])
+        self.assertEqual(len(self.popen), 1)
+
+    def test_sends_once_and_retries_until_ready(self):
+        """取り込み前（403）・作業中（409）・応答なしはやり直し、届いたら1回で終える。"""
+        self.replies = {
+            11: [(403, {"error": "管理外"}), (409, {"error": "作業中"})],
+            12: [(None, {"error": "<urlopen error [WinError 10061] 接続を拒否>"})],
+            # claude が自分の記録を書く前（取り込み前の隠れた起動）は打つ前に 400 で断られる
+            13: [(400, {"error": "稼働中のセッションが見つかりません: pid=13"})],
+        }
+        self.assertEqual(r.cmd_notify([11, 12, 11, 13]), 0)
+        self.assertEqual([p for p, _ in self.calls].count(11), 3)
+        self.assertEqual([p for p, _ in self.calls].count(12), 2)
+        self.assertEqual([p for p, _ in self.calls].count(13), 2)
+        self.assertEqual(
+            self.calls[0][1], {"text": "再起動しました", "wait_idle_sec": 0}
+        )
+
+    def test_does_not_resend_when_delivery_unknown(self):
+        """送信の途中の失敗・時間切れは届いた恐れがあるのでやり直さない。終わった宛先は外す。"""
+        self.replies = {
+            11: [(400, {"error": "会話記録に載ったか確かめられません"})],
+            12: [(None, {"error": "timed out"})],
+            13: [(None, {"error": "Remote end closed connection without response"})],
+        }
+        r.cmd_notify([11, 12, 13, 999])
+        self.assertEqual([p for p, _ in self.calls], [11, 12, 13])
+
+
 class TestCompanionConfig(unittest.TestCase):
     """常駐自身の設定（config.json）で連携アプリを有効にする読み方。
 
@@ -1823,6 +1922,18 @@ class TestCompanionResume(unittest.TestCase):
         self.assertIn("連携アプリ経由", res.message)
         self.assertGreaterEqual(res.hidden, 1)  # 画面は閉じずに案内を残す
         self.assertEqual(self.adopted, [])  # 台帳には連携アプリが自分で載せる
+
+    def test_restore_notice_goes_to_companion_pids(self):
+        """連携アプリ経由で起こしたものの pid を、復元後の知らせの係へ渡す。"""
+        notified = []
+        with mock.patch.object(r, "start_notifier", notified.extend):
+            r.launch(
+                [self.item(SID_A, DEV + r"\a"), self.item(SID_B, r"F:\elsewhere")],
+                running_ids=set(),
+                running_names=set(),
+            )
+        # 従来の開き方（タブ）で開いたものは台帳に無く送れないので渡さない
+        self.assertEqual(notified, [4242])
 
     def test_unresponsive_companion_falls_back(self):
         """連携アプリが応答しなければ、待ったあとで従来の開き方に戻す（復旧は止めない）。"""

@@ -185,6 +185,7 @@ python resumer.py uninstall  # 導入を取り消す（ログオン時のタス�
 | `GET /api/projects/resumable` | 応答があるかだけを見る（どの状態コードでもよい）。ログオン直後は最大2分、それ以外は5秒待つ |
 | `POST /api/sessions` | JSON の本文 `project`（`developing/<フォルダ>` の形。`working` の置き場なら `working/…`）・`resume`（会話の ID）・`win_session`（`"0"` か `"1"`）、あれば `permission_mode`（`auto`・`acceptEdits`・`plan`・`manual`・`dontAsk`・`bypassPermissions`）・`elevation`（`admin` か `standard`）で、その会話を起こす。成功は `200` と `{"ok": true, "session": {"pid": …}}`。`400` で `error` に「動いています」を含めば、もう動いているとみなす。`404`、または起こす前に断った決まった文言の `400` なら従来の開き方に戻す。それ以外は起きたかもしれないとみなし、二重に起こさない |
 | `POST /api/sessions/<pid>/adopt` | 本文は空。この常駐が画面を出さずに起こした claude（連携アプリが管理していたもの）を台帳へ取り込む。`2xx` で成功。失敗すれば3秒ごとに2分までやり直す |
+| `POST /api/sessions/<pid>/send` | `after_restore_message` を書いたときだけ使う。JSON の本文 `{"text": …, "wait_idle_sec": 0}` で、その claude の入力欄へ本文を送る。成功は `200` と `{"ok": true}`。`403`（台帳にまだ無い）・`409`（作業中）・`error` に「稼働中のセッションが見つかりません」を含む `400`（打つ前に断った）・つながらないときは15秒ごとに15分までやり直す。それ以外の失敗・時間切れ・応答の途中で切れたものは、届いたかもしれないので送り直さない |
 | `settings.json` | `developing_dir`・`working_dir`（プロジェクトの置き場の絶対パス。この下のフォルダが「・連携」の対象）・`port`（URL のポート） |
 | 台帳（`launched.json`） | JSON のオブジェクトで、キーが pid（文字列）、値が `{"create_time": <プロセスの起動時刻・エポック秒>}`。実際のプロセスの起動時刻と2秒以内で合うものだけを管理中とみなす |
 
@@ -195,7 +196,8 @@ python resumer.py uninstall  # 導入を取り消す（ログオン時のタス�
   "companion": {
     "settings": "C:\\path\\to\\companion\\config\\settings.json",
     "registry": "C:\\Users\\you\\.companion\\launched.json",
-    "url": "http://127.0.0.1:5002"
+    "url": "http://127.0.0.1:5002",
+    "after_restore_message": "PC を再起動してセッションを復元しました。作業の続きをお願いします。"
   }
 }
 ```
@@ -205,6 +207,7 @@ python resumer.py uninstall  # 導入を取り消す（ログオン時のタス�
 | `settings` | 連携アプリの設定ファイル（`settings.json`）の絶対パス。**これが空でなければ有効**。中の `developing_dir`・`working_dir` の下のフォルダが「・連携」の対象になり、`port` が URL のポートになる |
 | `registry`（任意） | 連携アプリの台帳（起こして管理している claude の一覧・`launched.json`）の絶対パス。省くと、それ以後の記録では「連携アプリが管理していたもの」を見分けないので、連携アプリが起こしていたもの（置き場の外のもの）もタブで開き、台帳へは戻さない（ログに1回だけ知らせる） |
 | `url`（任意） | 連携アプリの URL。`http://` から書く（例 `http://127.0.0.1:5002`）。無ければ `settings` の `port`、それも無ければ `http://127.0.0.1:5002` |
+| `after_restore_message`（任意） | 復元のあと、連携アプリ経由で起こした（台帳へ取り込み直した）セッションへ送る本文（例「PC を再起動してセッションを復元しました。直前の作業が途切れていないか確かめてください」）。送るのはログオンから60分以内の復元だけです（その間は画面から手で選んで開いたものにも送ります。60分を過ぎてから開いたものには送りません）。従来の開き方（タブ・ウィンドウ）で開いたものには送りません。1行で書いてください（改行は空白になることがあります）。結果はログに「復元後の知らせ」で残ります |
 
 - パスには `~` と環境変数（`%USERPROFILE%` など）を書けます。JSON の中の `\` は `\\` と2つ重ねてください。
 - 設定ファイルが無い・`settings` が空のときは無効です（ログに1回だけ「連携アプリは設定されていません」と出ます）。JSON として壊れているときも無効にして、ログに警告を1回出します。
